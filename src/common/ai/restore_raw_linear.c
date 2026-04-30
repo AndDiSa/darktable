@@ -973,10 +973,20 @@ int dt_restore_raw_linear_preview_piped(dt_restore_context_t *ctx,
 
   if(width <= 0 || height <= 0 || crop_w <= 0 || crop_h <= 0) return 1;
 
-  const int T = dt_restore_get_tile_size(ctx);
+  int T = dt_restore_get_tile_size(ctx);
+  int n_ladder = 0;
+  const int *ladder = dt_restore_get_tile_ladder(ctx, &n_ladder);
   if(T <= 0) return 1;
+
+retry:;
   const int max_disp = T - 2 * OVERLAP_LINEAR;
-  if(crop_w > max_disp || crop_h > max_disp) return 1;
+  if(crop_w > max_disp || crop_h > max_disp)
+  {
+    dt_print(DT_DEBUG_AI,
+             "[restore_raw_linear] preview_piped: T=%d too small for crop %dx%d "
+             "(max_disp %d)", T, crop_w, crop_h, max_disp);
+    return 1;
+  }
 
   int inf_x = crop_x + crop_w / 2 - T / 2;
   int inf_y = crop_y + crop_h / 2 - T / 2;
@@ -1032,6 +1042,20 @@ int dt_restore_raw_linear_preview_piped(dt_restore_context_t *ctx,
 
   if(dt_restore_run_patch_3ch_raw(ctx, tile_in, T, T, tile_out) != 0)
   {
+    int next_T = 0;
+    for(int i = 0; i < n_ladder; i++)
+      if(ladder[i] < T) { next_T = ladder[i]; break; }
+    if(next_T > 0 && dt_restore_reload_session(ctx, next_T))
+    {
+      dt_print(DT_DEBUG_AI,
+               "[restore_raw_linear] preview inference failed at T=%d, retrying T=%d",
+               T, next_T);
+      g_free(tile_in);
+      g_free(tile_out);
+      T = next_T;
+      goto retry;
+    }
+    dt_print(DT_DEBUG_AI, "[restore_raw_linear] preview inference failed at T=%d", T);
     g_free(tile_in);
     g_free(tile_out);
     return 1;
@@ -1184,6 +1208,7 @@ int dt_restore_raw_linear_preview_piped(dt_restore_context_t *ctx,
   }
   if(out_w) *out_w = dw;
   if(out_h) *out_h = dh;
+  dt_restore_persist_tile_size(ctx);
   return 0;
 }
 
